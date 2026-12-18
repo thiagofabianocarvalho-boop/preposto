@@ -166,6 +166,8 @@
 
   let startUrl = './?c=' + encodeURIComponent(c) + '&g=' + encodeURIComponent(g) + '&ph=' + ph + '&hidro=' + hidro;
   if (pontos) startUrl += '&pontos=' + encodeURIComponent(pontos);
+  const hidros = params.get('hidros') || '';
+  if (hidros) startUrl += '&hidros=' + encodeURIComponent(hidros);
 
   fetch('manifest.json')
     .then(r => r.json())
@@ -284,7 +286,8 @@
         <div class="divider"></div>
         <div class="card-title" style="margin-bottom:10px;font-size:14px"><div class="icon" style="background:#EDE9FE">💧</div>Hidrômetro</div>
         <div class="alert info" style="background:#EDE9FE;color:#5B21B6;border-left-color:#7C3AED"><span class="ai">ℹ️</span><div>Registro opcional. Informe a leitura atual do hidrômetro em m³.</div></div>
-        <div class="field" style="margin-top:10px;margin-bottom:0">
+        <div id="hidros-container" style="margin-top:10px"></div>
+        <div class="field" id="hidro-unico" style="margin-top:10px;margin-bottom:0">
           <label>Leitura atual (m³)</label>
           <div class="med-item">
             <input type="number" id="hidrometro-leitura" step="0.001" min="0" placeholder="Ex: 1234.567" oninput="atualizarBtn()">
@@ -547,6 +550,8 @@ const CLIENTE_URL = params.get('c') ? decodeURIComponent(params.get('c')) : null
 const GESTAO_URL  = params.get('g') || null;
 const TEM_PH_URL  = params.get('ph') === '1';
 const TEM_HIDRO_URL = params.get('hidro') === '1';
+// Opcional: vários hidrômetros com nome (?hidros=Nome 1,Nome 2,...). Sem ele, nada muda.
+const HIDROS_URL  = params.get('hidros') ? params.get('hidros').split(',').map(h => h.trim()).filter(Boolean) : [];
 const PONTOS_URL  = params.get('pontos') ? decodeURIComponent(params.get('pontos')).split(',').map(p => p.trim()).filter(Boolean) : [];
 
 // Estado do cliente (preenchido de forma síncrona ou via fetch)
@@ -555,6 +560,7 @@ let GESTAO  = null;
 let TEM_PH        = false;
 let TEM_HIDRO = false;
 let PONTOS        = [];
+let HIDROS        = []; // nomes dos hidrômetros (vazio = campo único de sempre)
 
 let dayType = null;
 let phAtivo = false;
@@ -575,6 +581,7 @@ async function inicializar() {
         TEM_PH         = dados.ph === true || dados.ph === '1' || dados.ph === 1;
         TEM_HIDRO = dados.hidrometro === true || dados.hidrometro === '1' || dados.hidrometro === 1;
         PONTOS         = Array.isArray(dados.pontos) ? dados.pontos : [];
+        HIDROS         = HIDROS_URL;
       } else {
         throw new Error('Dados inválidos');
       }
@@ -604,10 +611,11 @@ async function inicializar() {
     TEM_PH         = TEM_PH_URL;
     TEM_HIDRO = TEM_HIDRO_URL;
     PONTOS         = PONTOS_URL;
+    HIDROS         = HIDROS_URL;
     // Salva para quando o app abrir pelo ícone instalado, sem parâmetros na URL
     try {
       localStorage.setItem('filtratech_cliente', JSON.stringify({
-        cliente: CLIENTE, gestao: GESTAO, ph: TEM_PH, hidro: TEM_HIDRO, pontos: PONTOS
+        cliente: CLIENTE, gestao: GESTAO, ph: TEM_PH, hidro: TEM_HIDRO, pontos: PONTOS, hidros: HIDROS
       }));
     } catch(e) {}
   }
@@ -621,6 +629,7 @@ async function inicializar() {
       TEM_PH    = !!salvo.ph;
       TEM_HIDRO = !!salvo.hidro;
       PONTOS    = Array.isArray(salvo.pontos) && salvo.pontos.length ? salvo.pontos : ['Ponto de Consumo'];
+      HIDROS    = Array.isArray(salvo.hidros) ? salvo.hidros : [];
     } else {
       // Nunca abriu por um link de cliente neste celular — modo teste mesmo
       CLIENTE = null;
@@ -663,16 +672,11 @@ async function inicializar() {
   // Montar pontos de medição de cloro
   montarPontos();
 
-  // Hidrômetro
+  // Hidrômetro (campo único) ou vários hidrômetros com nome
+  if (HIDROS.length) TEM_HIDRO = true;
   if (TEM_HIDRO) {
     document.getElementById('sec-hidrometro').style.display = 'block';
-  }
-
-
-
-  // Hidrômetro
-  if (TEM_HIDRO) {
-    document.getElementById('sec-hidrometro').style.display = 'block';
+    montarHidros();
   }
 
   // pH
@@ -961,6 +965,46 @@ function foraDopadrao() {
 }
 
 // ============================================================
+// VÁRIOS HIDRÔMETROS COM NOME (?hidros=...)
+// ============================================================
+function montarHidros() {
+  if (!HIDROS.length) return;
+  document.getElementById('hidro-unico').style.display = 'none';
+  const cont = document.getElementById('hidros-container');
+  cont.innerHTML = '';
+  HIDROS.forEach((nome, i) => {
+    const f = document.createElement('div');
+    f.className = 'field';
+    f.style.marginBottom = '10px';
+    const lb = document.createElement('label');
+    lb.textContent = nome;
+    const box = document.createElement('div');
+    box.className = 'med-item';
+    const inp = document.createElement('input');
+    inp.type = 'number'; inp.step = '0.001'; inp.min = '0';
+    inp.id = 'hidro-' + i; inp.className = 'hidro-multi';
+    inp.placeholder = 'Ex: 1234.567';
+    inp.addEventListener('input', atualizarBtn);
+    const un = document.createElement('span');
+    un.className = 'unit'; un.textContent = 'm³';
+    box.appendChild(inp); box.appendChild(un);
+    f.appendChild(lb); f.appendChild(box);
+    cont.appendChild(f);
+  });
+}
+
+// Lista [{nome, leitura}] só com os hidrômetros preenchidos
+function lerHidros() {
+  return HIDROS.map((nome, i) => ({ nome, leitura: document.getElementById('hidro-' + i)?.value || '' }))
+               .filter(h => h.leitura !== '');
+}
+
+// Texto para a coluna de hidrômetro já existente: "Nome: 123 | Nome 2: 456"
+function textoHidros(lista) {
+  return lista.map(h => h.nome + ': ' + h.leitura).join(' | ');
+}
+
+// ============================================================
 // ATUALIZAR BOTÃO ENVIAR
 // ============================================================
 function atualizarBtn() {
@@ -1016,7 +1060,8 @@ async function enviar() {
   const data        = document.getElementById('campo-data').value;
   const obs         = document.getElementById('campo-obs').value || '';
   const just        = document.getElementById('campo-just').value || '';
-  const hidro       = document.getElementById('hidrometro-leitura')?.value || null;
+  const hidrosLidos = HIDROS.length ? lerHidros() : [];
+  const hidro       = HIDROS.length ? (textoHidros(hidrosLidos) || null) : (document.getElementById('hidrometro-leitura')?.value || null);
   if (dataEhFutura(data)) {
     alert('Não é possível registrar uma data futura (' + data.split('-').reverse().join('/') + '). Corrija a data e envie novamente.');
     btn.disabled = false;
@@ -1040,9 +1085,9 @@ async function enviar() {
       const cc = document.getElementById('cloro-consumo-'+i)?.value || '';
       const ps = (phAtivo && PONTOS.length === 1) ? (document.getElementById('ph-saida-'+i)?.value || '') : '';
       const pc = phAtivo ? (document.getElementById('ph-consumo-'+i)?.value || '') : '';
-      const hidroPonto = TEM_HIDRO ? (document.getElementById('hidrometro-leitura')?.value || null) : null;
+      const hidroPonto = TEM_HIDRO ? hidro : null;
 
-      payloads.push({
+      const p = {
         cliente: clienteNome,
         gestao:  GESTAO,
         preposto: funcionário,
@@ -1058,7 +1103,10 @@ async function enviar() {
         hidrometro:    hidroPonto || null,
         foraDopadrao:  fora,
         timestamp
-      });
+      };
+      // Leituras separadas por hidrômetro: só no primeiro ponto, para não repetir
+      if (HIDROS.length && i === 0 && hidrosLidos.length) p.hidrometros = JSON.stringify(hidrosLidos);
+      payloads.push(p);
     });
   } else {
     // Folga ou não mediu — uma única linha
@@ -1075,7 +1123,8 @@ async function enviar() {
       observacoes:   obs || null,
       hidrometro:    hidro || null,
       foraDopadrao:  false,
-      timestamp
+      timestamp,
+      ...(HIDROS.length && hidrosLidos.length ? { hidrometros: JSON.stringify(hidrosLidos) } : {})
     });
   }
 
@@ -1156,6 +1205,7 @@ function reset() {
   configurarWhatsApp();
   document.getElementById('success').style.display   = 'none';
   ['campo-funcionário','campo-just','campo-obs','hidrometro-leitura'].forEach(id => { const el=document.getElementById(id); if(el) el.value=''; });
+  document.querySelectorAll('.hidro-multi').forEach(el => { el.value = ''; });
   definirDataHoje();
   dayType = null;
   if (!TEM_PH) {
