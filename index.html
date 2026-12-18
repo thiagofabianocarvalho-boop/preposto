@@ -221,7 +221,8 @@
       </div>
       <div class="field">
         <label>Data <span class="req">*</span></label>
-        <input type="date" id="campo-data">
+        <input type="date" id="campo-data" oninput="atualizarBtn()" onchange="atualizarBtn()">
+        <p id="aviso-data-futura" style="display:none;font-size:12px;color:var(--stop);margin-top:5px;font-weight:500;">🔴 Não é possível registrar uma data futura. Lance apenas o dia de hoje ou dias anteriores.</p>
       </div>
     </div>
 
@@ -387,6 +388,20 @@
 // ============================================================
 const URL_SCRIPT = 'https://script.google.com/macros/s/AKfycbx_TWkECZmUyVz6BXg1TGgqJn5dWStJQcgsDDP8tCzGALhG1iChpAixJSvusIeDfSsBqw/exec';
 const CLORO_MIN=0.2, CLORO_MAX=2.0, PH_MIN=6.0, PH_MAX=9.5;
+
+// Data de hoje no fuso do aparelho (YYYY-MM-DD)
+function hojeLocal() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+function definirDataHoje() {
+  const el = document.getElementById('campo-data');
+  el.value = hojeLocal();
+  el.max   = hojeLocal(); // o calendário não deixa escolher dia futuro
+}
+function dataEhFutura(data) {
+  return !!data && data > hojeLocal();
+}
 
 // ============================================================
 // FILA OFFLINE
@@ -672,7 +687,7 @@ async function inicializar() {
   }
 
   // Data de hoje
-  document.getElementById('campo-data').value = new Date().toISOString().split('T')[0];
+  definirDataHoje();
 
   // Nome salvo
   const nomeSalvo = localStorage.getItem('filtratech_funcionário_nome');
@@ -906,8 +921,8 @@ function avalPH() {
       const cOk = isNaN(c)||(c>=PH_MIN&&c<=PH_MAX);
       const sEl = document.getElementById('ph-saida-'+i);
       const cEl = document.getElementById('ph-consumo-'+i);
-      if (!isNaN(s) && sEl) sEl.className = sOk?'ok-field':'warn-field';
-      if (!isNaN(c) && cEl) cEl.className = cOk?'ok-field':'warn-field';
+      if (!isNaN(s) && sEl) sEl.className = sOk?'ok-field':'stop-field';
+      if (!isNaN(c) && cEl) cEl.className = cOk?'ok-field':'stop-field';
       if (!sOk||!cOk) algumFora = true;
     } else {
       // múltiplos pontos: só o campo único (consumo)
@@ -915,14 +930,14 @@ function avalPH() {
       if (!isNaN(c)) algumPreenchido = true;
       const cOk = isNaN(c)||(c>=PH_MIN&&c<=PH_MAX);
       const cEl = document.getElementById('ph-consumo-'+i);
-      if (!isNaN(c) && cEl) cEl.className = cOk?'ok-field':'warn-field';
+      if (!isNaN(c) && cEl) cEl.className = cOk?'ok-field':'stop-field';
       if (!cOk) algumFora = true;
     }
   });
   const bar = document.getElementById('st-ph');
   if (!algumPreenchido) { bar.className='status-bar'; atualizarBtn(); return; }
   if (!algumFora) { bar.className='status-bar ok'; bar.textContent='🟢 pH dentro do padrão (6,0–9,5)'; }
-  else { bar.className='status-bar warn'; bar.textContent='🟡 pH fora do padrão em algum ponto'; document.getElementById('alerta-fora').classList.add('show'); }
+  else { bar.className='status-bar stop'; bar.textContent='🔴 pH fora do padrão (6,0–9,5) em algum ponto. Confira a leitura e descreva nas observações.'; document.getElementById('alerta-fora').classList.add('show'); }
   atualizarBtn();
 }
 
@@ -975,7 +990,14 @@ function atualizarBtn() {
     }
   }
 
-  const ok = GESTAO && funcionário && data && dayType &&
+  // Mantém o aviso vermelho visível se qualquer cloro ou pH estiver fora (a avaliação do cloro não pode apagar o aviso do pH)
+  if (dayType === 'util' && foraDopadrao()) document.getElementById('alerta-fora')?.classList.add('show');
+
+  const futura = dataEhFutura(data);
+  const avisoData = document.getElementById('aviso-data-futura');
+  if (avisoData) avisoData.style.display = futura ? 'block' : 'none';
+
+  const ok = GESTAO && funcionário && data && !futura && dayType &&
     (dayType !== 'nao-mediu' || just) &&
     (dayType !== 'util' || medicaoOk);
 
@@ -995,6 +1017,13 @@ async function enviar() {
   const obs         = document.getElementById('campo-obs').value || '';
   const just        = document.getElementById('campo-just').value || '';
   const hidro       = document.getElementById('hidrometro-leitura')?.value || null;
+  if (dataEhFutura(data)) {
+    alert('Não é possível registrar uma data futura (' + data.split('-').reverse().join('/') + '). Corrija a data e envie novamente.');
+    btn.disabled = false;
+    btn.innerHTML = '<span>📤</span> Enviar Registro do Dia';
+    atualizarBtn();
+    return;
+  }
   const timestamp   = new Date().toISOString();
   const fora        = foraDopadrao();
   const clienteNome = CLIENTE || '[ TESTE ]';
@@ -1127,7 +1156,7 @@ function reset() {
   configurarWhatsApp();
   document.getElementById('success').style.display   = 'none';
   ['campo-funcionário','campo-just','campo-obs','hidrometro-leitura'].forEach(id => { const el=document.getElementById(id); if(el) el.value=''; });
-  document.getElementById('campo-data').value = new Date().toISOString().split('T')[0];
+  definirDataHoje();
   dayType = null;
   if (!TEM_PH) {
     phAtivo = false;
